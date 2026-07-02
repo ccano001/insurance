@@ -1,6 +1,6 @@
 // ─── Shared data ────────────────────────────────────────────────────────────
 
-export const CLIENT = { name: "Mark", age: 52, avatar: "M" }
+export const CLIENT = { name: "Mark Lee", age: 52, avatar: "M" }
 
 // Each nav item optionally maps to a route. Items without an href are display-only.
 export const NAV_ITEMS: {

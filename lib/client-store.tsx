@@ -66,7 +66,7 @@ const SEED_CLIENTS: ClientRecord[] = [
   {
     id: 1,
     salutation: "N.A",
-    fullName: "Mark",
+    fullName: "Mark Lee",
     familyName: "Lee",
     preferredName: "Mark",
     contactGroups: "family, office, team, neighbours",
