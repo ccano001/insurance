@@ -59,8 +59,20 @@ type Filter = (typeof FILTERS)[number]
 // so columns are guaranteed to align perfectly.
 // Premium Detail and Total Premium are kept as separate columns (a consolidated
 // version was tried and reverted — too much crammed into one cell).
-// Age/Term is rendered as a single line, so its column is slightly wider than before.
-const GRID = "26px 260px 140px 120px 80px 160px 130px 196px 52px 32px"
+// Columns from Effective/Maturity onward were widened ~15% to close leftover
+// white space on the right edge of the table on wider screens.
+const GRID = "26px 260px 140px 140px 95px 185px 150px 225px 60px 32px"
+
+const filterSelectStyle: CSSProperties = {
+  fontSize: 13,
+  padding: "6px 12px",
+  borderRadius: 20,
+  border: "0.5px solid #D3D1C7",
+  background: "#fff",
+  color: "#5F5E5A",
+  cursor: "pointer",
+  outline: "none",
+}
 
 // Abbreviations for the 8 coverage categories inside the widget
 const CAT_SHORT: Record<string, string> = {
@@ -304,12 +316,15 @@ function TotalPremiumCell({ p, lapsed }: { p: Policy; lapsed: boolean }) {
 
 export function PolicyList() {
   const router = useRouter()
-  const { policies } = useInsurance()
+  const { policies, removePolicy } = useInsurance()
   const [filter, setFilter] = useState<Filter>("all")
-  const [expanded, setExpanded] = useState<number | null>(null)
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [search, setSearch] = useState("")
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const [memberFilter, setMemberFilter] = useState<string>("all")
+  const [riderFilter, setRiderFilter] = useState<"all" | "has" | "none">("all")
+  const [sortBy, setSortBy] = useState<"none" | "age-asc" | "age-desc">("none")
 
   function toggleGroup(grp: string) {
     setCollapsedGroups((prev) => {
@@ -339,7 +354,35 @@ export function PolicyList() {
       )
     : visible
 
-  const groups = [...new Set(searched.map((p) => p.group))]
+  // Household members are derived from Owner + Insured across ALL policies
+  // (not the currently-filtered set), so the dropdown options stay stable
+  // regardless of what other filters are active.
+  const householdMembers = [...new Set(policies.flatMap((p) => [p.details.Owner, p.details.Insured]))].sort()
+
+  function hasRiders(p: Policy): boolean {
+    return !!p.details.Riders
+  }
+
+  function parseAge(ageStr: string): number {
+    const m = ageStr.match(/^(\d+)/)
+    return m ? Number(m[1]) : 0
+  }
+
+  let filtered = searched
+  if (memberFilter !== "all") {
+    filtered = filtered.filter((p) => p.details.Owner === memberFilter || p.details.Insured === memberFilter)
+  }
+  if (riderFilter !== "all") {
+    filtered = filtered.filter((p) => (riderFilter === "has" ? hasRiders(p) : !hasRiders(p)))
+  }
+  if (sortBy !== "none") {
+    filtered = [...filtered].sort((a, b) => {
+      const diff = parseAge(a.details["Entry age"]) - parseAge(b.details["Entry age"])
+      return sortBy === "age-asc" ? diff : -diff
+    })
+  }
+
+  const groups = [...new Set(filtered.map((p) => p.group))]
 
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
@@ -395,14 +438,32 @@ export function PolicyList() {
             />
           </div>
 
+          {/* Household member / riders / age-sort controls */}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <select value={memberFilter} onChange={(e) => setMemberFilter(e.target.value)} style={filterSelectStyle}>
+              <option value="all">All household members</option>
+              {householdMembers.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <select value={riderFilter} onChange={(e) => setRiderFilter(e.target.value as typeof riderFilter)} style={filterSelectStyle}>
+              <option value="all">All policies (riders)</option>
+              <option value="has">Has riders</option>
+              <option value="none">No riders</option>
+            </select>
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} style={filterSelectStyle}>
+              <option value="none">Sort: default order</option>
+              <option value="age-asc">Sort: age, youngest first</option>
+              <option value="age-desc">Sort: age, oldest first</option>
+            </select>
+          </div>
+
           {groups.length === 0 && (
             <div style={{ padding: "40px 0", textAlign: "center", fontSize: 13, color: "#888780" }}>
-              No policies match &ldquo;{search}&rdquo;.
+              No policies match the current filters.
             </div>
           )}
 
           {groups.map((grp) => {
-            const groupPolicies = searched.filter((p) => p.group === grp)
+            const groupPolicies = filtered.filter((p) => p.group === grp)
             const totalAnnualPremium = groupPolicies.reduce((sum, p) => sum + annualizedPremium(p), 0)
             const totalCoverage = groupPolicies.reduce((sum, p) => sum + totalSumAssured(p), 0)
             const isCollapsed = collapsedGroups.has(grp)
@@ -470,9 +531,9 @@ export function PolicyList() {
 
                     {/* Policy rows — thin dividers instead of individual card boxes */}
                     {groupPolicies.map((p, idx) => {
-                      const isExp = expanded === p.id
                       const lapsed = p.status === "lapsed"
                       const struck = p.details.Owner !== p.details.Insured
+                      const menuOpen = openMenuId === p.id
 
                       return (
                         <div
@@ -482,17 +543,14 @@ export function PolicyList() {
                             borderLeft: lapsed ? "3px solid #F09595" : "3px solid transparent",
                           }}
                         >
-                          {/* Collapsed row */}
                           <div
-                            onClick={() => setExpanded(isExp ? null : p.id)}
                             style={{
                               display: "grid",
                               gridTemplateColumns: GRID,
                               gap: "0 12px",
                               padding: "9px 14px",
                               alignItems: "center",
-                              cursor: "pointer",
-                              background: isExp ? "#F1EFE8" : "#fff",
+                              background: "#fff",
                             }}
                           >
                             {/* Insurer logo */}
@@ -563,64 +621,46 @@ export function PolicyList() {
                             <CoverageWidget sumAssured={p.sumAssured as Record<string, number | undefined>} lapsed={lapsed} group={p.group} />
                             <StatusPillInline status={p.status} />
 
-                            {/* Chevron */}
-                            <span style={{
-                              fontSize: 14, color: "#888780", textAlign: "center",
-                              transform: isExp ? "rotate(180deg)" : "none",
-                              display: "inline-block", transition: "transform 0.2s",
-                            }}>⌄</span>
-                          </div>
-
-                          {/* Expanded detail */}
-                          {isExp && (
-                            <div>
-                              <div style={{
-                                display: "grid",
-                                gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                                gap: 12,
-                                padding: "14px 18px",
-                                background: "#F1EFE8",
-                                borderTop: "0.5px solid #D3D1C7",
-                              }}>
-                                {Object.entries(p.details)
-                                  .filter(([k, v]) =>
-                                    v !== undefined &&
-                                    !["Owner", "Insured", "Effective date", "Maturity date", "Expired",
-                                      "Entry age", "Term", "Premium amount", "Premium amount original",
-                                      "Frequency", "Payment mode", "Premium total",
-                                      "Premium total original", "Exchange rate", "Rate date"].includes(k)
-                                  )
-                                  .map(([k, v]) => (
-                                    <div key={k}>
-                                      <div style={{ fontSize: 11, color: "#888780", marginBottom: 2 }}>{k}</div>
-                                      <div style={{
-                                        fontSize: 13, fontWeight: 500,
-                                        color: v && (v.includes("Follow") || v.includes("Oct 2021")) ? "#A32D2D" : "#2C2C2A",
-                                      }}>{v}</div>
-                                    </div>
-                                  ))}
-                              </div>
-                              <div style={{ padding: "10px 18px", display: "flex", gap: 12, background: "#F1EFE8", borderTop: "0.5px solid #D3D1C7" }}>
-                                {!lapsed && (
-                                  <>
-                                    <button style={{ fontSize: 14, color: "#185FA5", background: "none", border: "none", cursor: "pointer" }}>✎ Edit</button>
-                                    <button style={{ fontSize: 14, color: "#185FA5", background: "none", border: "none", cursor: "pointer" }}>⎘ View policy</button>
-                                  </>
-                                )}
-                                {lapsed && (
-                                  <button
-                                    onClick={() => router.push("/renewable")}
-                                    style={{ fontSize: 14, color: "#fff", background: "#A32D2D", border: "none", cursor: "pointer", padding: "5px 12px", borderRadius: 6 }}
-                                  >
-                                    Schedule follow-up
-                                  </button>
-                                )}
-                                <button style={{ fontSize: 14, color: "#A32D2D", background: "none", border: "none", cursor: "pointer", marginLeft: "auto" }}>
-                                  🗑 Remove
-                                </button>
-                              </div>
+                            {/* Chevron — now a menu trigger (Edit / Delete), not a row expander */}
+                            <div style={{ position: "relative", display: "flex", justifyContent: "center" }}>
+                              <button
+                                onClick={() => setOpenMenuId(menuOpen ? null : p.id)}
+                                aria-label="Row actions"
+                                style={{
+                                  background: "none", border: "none", cursor: "pointer",
+                                  fontSize: 14, color: "#888780", padding: 4,
+                                  transform: menuOpen ? "rotate(180deg)" : "none",
+                                  transition: "transform 0.2s",
+                                }}
+                              >
+                                ⌄
+                              </button>
+                              {menuOpen && (
+                                <>
+                                  <div onClick={() => setOpenMenuId(null)} style={{ position: "fixed", inset: 0, zIndex: 150 }} />
+                                  <div style={{
+                                    position: "absolute", top: "100%", right: 0, marginTop: 4,
+                                    background: "#fff", border: "0.5px solid #D3D1C7", borderRadius: 8,
+                                    boxShadow: "0 4px 12px rgba(0,0,0,0.12)", zIndex: 151,
+                                    minWidth: 120, overflow: "hidden",
+                                  }}>
+                                    <button
+                                      onClick={() => { router.push(`/proposal?id=${p.id}`); setOpenMenuId(null) }}
+                                      style={{ display: "block", width: "100%", textAlign: "left", fontSize: 13, padding: "9px 14px", border: "none", background: "none", cursor: "pointer", color: "#2C2C2A" }}
+                                    >
+                                      ✎ Edit
+                                    </button>
+                                    <button
+                                      onClick={() => { removePolicy(p.id); setOpenMenuId(null) }}
+                                      style={{ display: "block", width: "100%", textAlign: "left", fontSize: 13, padding: "9px 14px", border: "none", borderTop: "0.5px solid #F1EFE8", background: "none", cursor: "pointer", color: "#A32D2D" }}
+                                    >
+                                      🗑 Delete
+                                    </button>
+                                  </div>
+                                </>
+                              )}
                             </div>
-                          )}
+                          </div>
                         </div>
                       )
                     })}

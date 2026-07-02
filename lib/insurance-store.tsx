@@ -60,6 +60,7 @@ type InsuranceStore = {
   policies: Policy[]
   addPolicy: (policy: Omit<Policy, "id">) => void
   updatePolicy: (id: number, updates: Partial<Policy>) => void
+  removePolicy: (id: number) => void
 }
 
 const InsuranceContext = createContext<InsuranceStore | null>(null)
@@ -75,8 +76,12 @@ export function InsuranceProvider({ children }: { children: ReactNode }) {
     setPolicies((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)))
   }
 
+  function removePolicy(id: number) {
+    setPolicies((prev) => prev.filter((p) => p.id !== id))
+  }
+
   return (
-    <InsuranceContext.Provider value={{ policies, addPolicy, updatePolicy }}>
+    <InsuranceContext.Provider value={{ policies, addPolicy, updatePolicy, removePolicy }}>
       {children}
     </InsuranceContext.Provider>
   )
