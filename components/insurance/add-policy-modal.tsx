@@ -1,7 +1,7 @@
 "use client"
 
-import { useState } from "react"
-import { useInsurance } from "@/lib/insurance-store"
+import { useEffect, useState } from "react"
+import { useInsurance, type SumAssured } from "@/lib/insurance-store"
 
 // ─── Shared input style ───────────────────────────────────────────────────────
 const inputStyle: React.CSSProperties = {
@@ -226,7 +226,9 @@ function Steps({ current, total }: { current: number; total: number }) {
 }
 
 // ─── Rider card ───────────────────────────────────────────────────────────────
-type Rider = { name: string; premium: string; coverage: string }
+type Rider = { name: string; category: string; premium: string; coverage: string }
+
+const RIDER_CATEGORIES = ["", "Death", "TPD", "Disability income", "Early CI", "CI", "PA", "H&S", "LTC"]
 
 function RiderCard({ rider, index, onChange, onRemove }: {
   rider: Rider; index: number; onChange: (r: Rider) => void; onRemove: () => void
@@ -237,10 +239,18 @@ function RiderCard({ rider, index, onChange, onRemove }: {
         <span style={{ fontSize: 12, fontWeight: 600, color: "#185FA5" }}>Rider {index + 1}</span>
         <button onClick={onRemove} style={{ background: "none", border: "none", cursor: "pointer", color: "#888780", fontSize: 14 }}>✕</button>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <Field label="Rider name">
           <input value={rider.name} onChange={(e) => onChange({ ...rider, name: e.target.value })} placeholder="e.g. CI Rider" style={inputStyle} />
         </Field>
+        <Field label="Adds coverage to">
+          <select value={rider.category} onChange={(e) => onChange({ ...rider, category: e.target.value })} style={selectStyle}>
+            <option value="">General (no coverage category)</option>
+            {RIDER_CATEGORIES.filter((c) => c).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <Field label="Rider premium">
           <CurrencyInput value={rider.premium} onChange={(v) => onChange({ ...rider, premium: v })} />
         </Field>
@@ -250,6 +260,7 @@ function RiderCard({ rider, index, onChange, onRemove }: {
       </div>
       <div style={{ fontSize: 11, color: "#888780" }}>
         ✓ Inherits insurer, holder, frequency and payment term from main policy
+        {rider.category && " · counts toward this policy's " + rider.category + " coverage total"}
       </div>
     </div>
   )
@@ -276,12 +287,51 @@ export function AddPolicyModal({ onClose }: { onClose: () => void }) {
     setForm((f) => ({ ...f, [key]: val }))
   }
 
+  // When Term is a fixed number of years (e.g. "15 Years") and an Effective
+  // date is set, auto-populate Maturity date = Effective date + Term years.
+  // Doesn't apply to the "Whole Life" / "Renewable" / "Single Premium"
+  // presets, since those have no fixed numeric duration to calculate from.
+  // Recalculates whenever either input changes — if the advisor manually
+  // edits Maturity date afterward, that edit sticks until Effective date or
+  // Term changes again, at which point it's recalculated and overwritten.
+  useEffect(() => {
+    const m = form.term.match(/^(\d+)\s*Years?$/i)
+    if (!m || !form.effectiveDate) return
+    const years = Number(m[1])
+    const [y, mo, d] = form.effectiveDate.split("-").map(Number)
+    if (!y || !mo || !d) return
+    const maturity = new Date(y + years, mo - 1, d)
+    const iso = `${maturity.getFullYear()}-${String(maturity.getMonth() + 1).padStart(2, "0")}-${String(maturity.getDate()).padStart(2, "0")}`
+    setForm((f) => ({ ...f, maturityDate: iso }))
+  }, [form.effectiveDate, form.term])
+
   function handleSubmit() {
     const sumAssured: Record<string, number> = {}
     Object.entries(coverage).forEach(([k, v]) => {
       const n = parseFloat(v.replace(/[^0-9.]/g, ""))
       if (!isNaN(n) && n > 0) sumAssured[k] = n
     })
+
+    // Structured riders — each optionally tagged with a coverage category.
+    // Categorized riders fold their coverage amount into sumAssured so they
+    // actually count toward the policy's (and the group's) coverage totals,
+    // instead of being invisible text like the old joined-string version.
+    const riderRecords = riders
+      .filter((r) => r.name.trim().length > 0)
+      .map((r, i) => {
+        const coverageNum = parseFloat(r.coverage.replace(/[^0-9.]/g, "")) || 0
+        if (r.category && coverageNum > 0) {
+          sumAssured[r.category] = (sumAssured[r.category] ?? 0) + coverageNum
+        }
+        return {
+          id: Date.now() + i,
+          name: r.name.trim(),
+          category: (r.category || undefined) as keyof SumAssured | undefined,
+          premium: formatSGD(r.premium),
+          coverage: coverageNum,
+        }
+      })
+
     const maturityDisplay = formatDateDisplay(form.maturityDate)
     const premiumAmountDisplay = formatSGD(form.premiumAmount)
     addPolicy({
@@ -294,6 +344,7 @@ export function AddPolicyModal({ onClose }: { onClose: () => void }) {
       premium: `${premiumAmountDisplay} / ${form.frequency.toLowerCase()}`,
       status: "active",
       sumAssured,
+      riders: riderRecords.length > 0 ? riderRecords : undefined,
       details: {
         Owner: form.owner,
         Insured: form.insuredSameAsOwner ? form.owner : form.insured,
@@ -306,22 +357,31 @@ export function AddPolicyModal({ onClose }: { onClose: () => void }) {
         "Payment term": form.paymentTerm || form.term,
         "Payment mode": form.paymentMode,
         "Premium total": formatSGD(form.premiumTotal || form.premiumAmount),
-        ...(riders.length > 0 ? { Riders: riders.map((r) => `${r.name} (${formatSGD(r.premium)})`).join(", ") } : {}),
       },
     })
     onClose()
   }
 
-  const canProceed = [
-    form.name.length > 0 && form.owner.length > 0,
-    true, // coverage optional
-    form.premiumAmount.length > 0,
-    true, // riders optional
-  ][step]
+  // No step gating — every field is optional. Advisors filling this out
+  // mid-conversation with a client shouldn't get blocked from moving forward
+  // just because a name or premium isn't known yet. The * on a few labels
+  // is still a soft hint of what's typically expected, not an enforced rule.
 
   const stepContent = [
     // ── Step 1: Core details ──────────────────────────────────────────────────
     <div key="s1" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ background: "#F4F5F7", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: "#2C2C2A" }}>Owner & insured</div>
+        <Field label="Policy owner *">
+          <input value={form.owner} onChange={(e) => set("owner", e.target.value)} placeholder="Full name" style={inputStyle} />
+        </Field>
+        <Toggle on={form.insuredSameAsOwner} onChange={(v) => set("insuredSameAsOwner", v)} label="Life assured is same as policy holder" />
+        {!form.insuredSameAsOwner && (
+          <Field label="Life assured (insured)">
+            <input value={form.insured} onChange={(e) => set("insured", e.target.value)} placeholder="Full name" style={inputStyle} />
+          </Field>
+        )}
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
         <Field label="Policy name *">
           <input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. AIA Power Critical Cover" style={inputStyle} />
@@ -352,18 +412,6 @@ export function AddPolicyModal({ onClose }: { onClose: () => void }) {
           <AgeInput value={form.entryAge} onChange={(v) => set("entryAge", v)} />
         </Field>
         <TermField label="Term" value={form.term} onChange={(v) => set("term", v)} />
-      </div>
-      <div style={{ background: "#F4F5F7", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "#2C2C2A" }}>Owner & insured</div>
-        <Field label="Policy owner *">
-          <input value={form.owner} onChange={(e) => set("owner", e.target.value)} placeholder="Full name" style={inputStyle} />
-        </Field>
-        <Toggle on={form.insuredSameAsOwner} onChange={(v) => set("insuredSameAsOwner", v)} label="Life assured is same as policy holder" />
-        {!form.insuredSameAsOwner && (
-          <Field label="Life assured (insured)">
-            <input value={form.insured} onChange={(e) => set("insured", e.target.value)} placeholder="Full name" style={inputStyle} />
-          </Field>
-        )}
       </div>
     </div>,
 
@@ -411,7 +459,7 @@ export function AddPolicyModal({ onClose }: { onClose: () => void }) {
         />
       ))}
       <button
-        onClick={() => setRiders((rs) => [...rs, { name: "", premium: "", coverage: "" }])}
+        onClick={() => setRiders((rs) => [...rs, { name: "", category: "", premium: "", coverage: "" }])}
         style={{ fontSize: 13, color: "#185FA5", background: "#EEF5FC", border: "1.5px dashed #185FA5", borderRadius: 10, padding: "12px", cursor: "pointer", fontWeight: 500 }}
       >
         + Add rider
@@ -479,11 +527,10 @@ export function AddPolicyModal({ onClose }: { onClose: () => void }) {
           {step < 3 ? (
             <button
               onClick={() => setStep((s) => s + 1)}
-              disabled={!canProceed}
               style={{
                 fontSize: 13, padding: "10px 24px", borderRadius: 9, border: "none",
-                background: canProceed ? "#185FA5" : "#B4B2A9",
-                color: "#fff", cursor: canProceed ? "pointer" : "not-allowed", fontWeight: 500,
+                background: "#185FA5",
+                color: "#fff", cursor: "pointer", fontWeight: 500,
               }}
             >
               Continue →

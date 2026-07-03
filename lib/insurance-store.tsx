@@ -33,6 +33,14 @@ export type SumAssured = {
   LTC?: number
 }
 
+export type RiderRecord = {
+  id: number
+  name: string
+  category?: keyof SumAssured // undefined = a general rider (e.g. premium waiver) that doesn't add to a specific coverage total
+  premium: string
+  coverage: number
+}
+
 export type Policy = {
   id: number
   group: string
@@ -45,6 +53,7 @@ export type Policy = {
   status: string
   details: PolicyDetails
   sumAssured: SumAssured
+  riders?: RiderRecord[]
 }
 
 // Seed data — same as the static data we've been using

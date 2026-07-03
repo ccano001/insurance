@@ -61,7 +61,15 @@ type Filter = (typeof FILTERS)[number]
 // version was tried and reverted — too much crammed into one cell).
 // Columns from Effective/Maturity onward were widened ~15% to close leftover
 // white space on the right edge of the table on wider screens.
-const GRID = "26px 260px 140px 140px 95px 185px 150px 225px 60px 32px"
+// Fixed icon and chevron columns stay fixed (they're small, fixed-size UI
+// elements, not content). Everything else uses minmax(floor, weight) so the
+// table actually resizes with the viewport instead of being tuned for one
+// screen width — the earlier fix for the wide-screen gap was a one-off
+// pixel patch, not a real responsive fix. Columns won't shrink below their
+// floor; if the sum of floors exceeds the viewport, the table's own
+// container scrolls horizontally (sidebar stays fixed) rather than crushing
+// text — the standard, acceptable fallback for a dense data table.
+const GRID = "26px minmax(200px,1.8fr) minmax(120px,1fr) minmax(120px,1fr) minmax(80px,0.6fr) minmax(120px,1fr) minmax(110px,1fr) minmax(180px,2fr) 60px 32px"
 
 const filterSelectStyle: CSSProperties = {
   fontSize: 13,
@@ -95,14 +103,6 @@ function CurrencyValue({ value, size = 13, color = "#2C2C2A", struck = false }: 
   )
 }
 
-// Which sum assured categories are relevant per policy group
-const GROUP_CATS: Record<string, string[]> = {
-  "H&S":        ["H&S"],
-  "Life":       ["Death", "TPD", "Disability income", "Early CI", "CI", "PA", "LTC"],
-  "Investment": ["Death", "TPD"],
-  "General":    ["PA", "H&S"],
-}
-
 // ─── Formatting helpers ─────────────────────────────────────────────────────
 
 /** Strips non-numeric characters from an "SGD 1,234.56" style string. */
@@ -114,6 +114,18 @@ function parseSGD(v: string | undefined): number {
 
 function formatSGD(n: number): string {
   return `SGD ${Math.round(n).toLocaleString("en-SG")}`
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** Parses the app's "D MMM YYYY" date format, used for sorting by policy Effective date. */
+function parsePolicyDate(dateStr: string | undefined): Date | null {
+  if (!dateStr) return null
+  const m = dateStr.match(/^(\d{1,2}) (\w{3}) (\d{4})$/)
+  if (!m) return null
+  const month = MONTHS.indexOf(m[2])
+  if (month === -1) return null
+  return new Date(Number(m[3]), month, Number(m[1]))
 }
 
 /** Recurring premium normalized to an annual figure. Single/one-off premiums don't count as an annual obligation. */
@@ -139,15 +151,19 @@ function totalSumAssured(p: Policy): number {
 // wide container stretching label/value apart. Red is reserved for genuinely
 // lapsed policies, not the owner/insured mismatch case (that's a neutral fact,
 // not a warning, and was previously miscoloring active policies red).
-function CoverageWidget({ sumAssured, lapsed, group }: {
-  sumAssured: Record<string, number | undefined>; lapsed: boolean; group: string
+// Every active category renders as its own badge — no overflow cap. That cap
+// used to hide extras behind a "+X more" hover tooltip, which worked when the
+// expanded row existed as a fallback place to see everything; now that rows
+// don't expand, hiding coverage behind a hover isn't acceptable.
+// Checks all 8 sum-assured categories regardless of the policy's group —
+// there used to be a GROUP_CATS lookup restricting which categories were even
+// checked per group (e.g. "H&S" group policies only ever checked the H&S
+// category), which silently hid real coverage data whenever a policy had
+// sum assured values outside its group's whitelist. Removed that restriction.
+function CoverageWidget({ sumAssured, lapsed }: {
+  sumAssured: Record<string, number | undefined>; lapsed: boolean
 }) {
-  const cats = (GROUP_CATS[group] ?? SUM_ASSURED_CATS) as string[]
-  const activeCats = cats.filter((cat) => sumAssured[cat] !== undefined)
-  const [showTooltip, setShowTooltip] = useState(false)
-  const MAX_VISIBLE = 3
-  const visible = activeCats.slice(0, MAX_VISIBLE)
-  const overflow = activeCats.slice(MAX_VISIBLE)
+  const activeCats = (SUM_ASSURED_CATS as readonly string[]).filter((cat) => sumAssured[cat] !== undefined)
 
   function formatVal(val: number) {
     return val >= 1000000 ? `${Math.round(val / 1000000)}M` : val >= 1000 ? `${Math.round(val / 1000)}k` : val.toString()
@@ -160,27 +176,27 @@ function CoverageWidget({ sumAssured, lapsed, group }: {
     background: "#F8F8F6",
     border: "0.5px solid #E0DDD6",
     borderRadius: 20,
-    padding: "2px 8px",
+    padding: "3px 9px",
     whiteSpace: "nowrap",
   }
 
   if (activeCats.length === 0) {
     return (
-      <div style={{ display: "flex", alignItems: "center" }}>
+      <div style={{ display: "flex", alignItems: "center", alignSelf: "center" }}>
         <span style={{ fontSize: 11, color: "#C8C5BC" }}>—</span>
       </div>
     )
   }
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
-      {visible.map((cat) => {
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center", alignSelf: "center" }}>
+      {activeCats.map((cat) => {
         const val = sumAssured[cat]!
         return (
           <span key={cat} style={badgeStyle}>
-            <span style={{ fontSize: 9, color: "#888780", fontWeight: 500 }}>{CAT_SHORT[cat] ?? cat}</span>
+            <span style={{ fontSize: 11, color: "#888780", fontWeight: 500 }}>{CAT_SHORT[cat] ?? cat}</span>
             <span style={{
-              fontSize: 10, fontWeight: 600,
+              fontSize: 12, fontWeight: 600,
               color: lapsed ? "#A32D2D" : "#2C2C2A",
               textDecoration: lapsed ? "line-through" : "none",
             }}>
@@ -189,58 +205,6 @@ function CoverageWidget({ sumAssured, lapsed, group }: {
           </span>
         )
       })}
-      {overflow.length > 0 && (
-        <div
-          style={{ position: "relative", display: "inline-flex" }}
-          onMouseEnter={() => setShowTooltip(true)}
-          onMouseLeave={() => setShowTooltip(false)}
-        >
-          <span style={{
-            ...badgeStyle,
-            background: "#EAF1FA",
-            border: "0.5px solid #B9D3EC",
-            color: "#185FA5",
-            fontWeight: 600,
-            cursor: "default",
-            userSelect: "none",
-          }}>
-            <span style={{ fontSize: 9 }}>+{overflow.length} more</span>
-          </span>
-          {showTooltip && (
-            <div style={{
-              position: "absolute",
-              bottom: "calc(100% + 6px)",
-              left: 0,
-              background: "#2C2C2A",
-              borderRadius: 7,
-              padding: "8px 10px",
-              zIndex: 200,
-              minWidth: 130,
-              boxShadow: "0 4px 12px rgba(0,0,0,0.18)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              pointerEvents: "none",
-            }}>
-              {overflow.map((cat) => {
-                const val = sumAssured[cat]!
-                return (
-                  <div key={cat} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-                    <span style={{ fontSize: 10, color: "#C8C5BC" }}>{CAT_SHORT[cat] ?? cat}</span>
-                    <span style={{
-                      fontSize: 10, fontWeight: 600,
-                      color: lapsed ? "#F09595" : "#fff",
-                      textDecoration: lapsed ? "line-through" : "none",
-                    }}>
-                      {formatVal(val)}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -323,8 +287,7 @@ export function PolicyList() {
   const [search, setSearch] = useState("")
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [memberFilter, setMemberFilter] = useState<string>("all")
-  const [riderFilter, setRiderFilter] = useState<"all" | "has" | "none">("all")
-  const [sortBy, setSortBy] = useState<"none" | "age-asc" | "age-desc">("none")
+  const [sortBy, setSortBy] = useState<"policy-oldest" | "policy-newest">("policy-newest")
 
   function toggleGroup(grp: string) {
     setCollapsedGroups((prev) => {
@@ -360,34 +323,27 @@ export function PolicyList() {
   const householdMembers = [...new Set(policies.flatMap((p) => [p.details.Owner, p.details.Insured]))].sort()
 
   function hasRiders(p: Policy): boolean {
-    return !!p.details.Riders
-  }
-
-  function parseAge(ageStr: string): number {
-    const m = ageStr.match(/^(\d+)/)
-    return m ? Number(m[1]) : 0
+    return (p.riders?.length ?? 0) > 0
   }
 
   let filtered = searched
   if (memberFilter !== "all") {
     filtered = filtered.filter((p) => p.details.Owner === memberFilter || p.details.Insured === memberFilter)
   }
-  if (riderFilter !== "all") {
-    filtered = filtered.filter((p) => (riderFilter === "has" ? hasRiders(p) : !hasRiders(p)))
-  }
-  if (sortBy !== "none") {
-    filtered = [...filtered].sort((a, b) => {
-      const diff = parseAge(a.details["Entry age"]) - parseAge(b.details["Entry age"])
-      return sortBy === "age-asc" ? diff : -diff
-    })
-  }
+
+  filtered = [...filtered].sort((a, b) => {
+    const da = parsePolicyDate(a.details["Effective date"])?.getTime() ?? 0
+    const db = parsePolicyDate(b.details["Effective date"])?.getTime() ?? 0
+    const diff = da - db
+    return sortBy === "policy-oldest" ? diff : -diff
+  })
 
   const groups = [...new Set(filtered.map((p) => p.group))]
 
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
       <Sidebar />
-      <div style={{ flex: 1, background: "#F1EFE8", overflow: "auto" }}>
+      <div style={{ flex: 1, minWidth: 0, background: "#F1EFE8", overflow: "auto" }}>
         <Topbar crumb="Summary">
           <button style={{ fontSize: 14, padding: "6px 14px", borderRadius: 7, border: "0.5px solid #B4B2A9", background: "#fff", color: "#2C2C2A", cursor: "pointer" }}>
             Report
@@ -438,21 +394,15 @@ export function PolicyList() {
             />
           </div>
 
-          {/* Household member / riders / age-sort controls */}
+          {/* Household member filter + sort controls */}
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             <select value={memberFilter} onChange={(e) => setMemberFilter(e.target.value)} style={filterSelectStyle}>
               <option value="all">All household members</option>
               {householdMembers.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
-            <select value={riderFilter} onChange={(e) => setRiderFilter(e.target.value as typeof riderFilter)} style={filterSelectStyle}>
-              <option value="all">All policies (riders)</option>
-              <option value="has">Has riders</option>
-              <option value="none">No riders</option>
-            </select>
             <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} style={filterSelectStyle}>
-              <option value="none">Sort: default order</option>
-              <option value="age-asc">Sort: age, youngest first</option>
-              <option value="age-desc">Sort: age, oldest first</option>
+              <option value="policy-newest">Sort: policy date, newest first</option>
+              <option value="policy-oldest">Sort: policy date, oldest first</option>
             </select>
           </div>
 
@@ -506,7 +456,8 @@ export function PolicyList() {
                     background: "#fff",
                     border: "0.5px solid #D3D1C7",
                     borderRadius: 10,
-                    overflow: "hidden",
+                    overflowX: "auto",
+                    overflowY: "hidden",
                   }}>
                     {/* Global header row — labels live here once per group, never repeated per row */}
                     <div style={{
@@ -549,17 +500,18 @@ export function PolicyList() {
                               gridTemplateColumns: GRID,
                               gap: "0 12px",
                               padding: "9px 14px",
-                              alignItems: "center",
+                              alignItems: "start",
                               background: "#fff",
                             }}
                           >
-                            {/* Insurer logo */}
+                            {/* Insurer logo — small fixed icon, stays centered even though the row is now top-aligned */}
                             <div style={{
                               width: 26, height: 26, borderRadius: 6,
                               background: "#F1EFE8", border: "0.5px solid #D3D1C7",
                               display: "flex", alignItems: "center", justifyContent: "center",
                               fontSize: 8, fontWeight: 600, color: "#5F5E5A",
                               textAlign: "center", lineHeight: 1.15, flexShrink: 0,
+                              alignSelf: "center",
                             }}>
                               {p.insurer}
                             </div>
@@ -574,6 +526,9 @@ export function PolicyList() {
                                   <span style={{ color: "#185FA5", fontWeight: 600, fontSize: 13 }}>{p.ref}</span>
                                 </Link>
                                 <span style={{ color: "#B4B2A9" }}> · {p.type}</span>
+                                {hasRiders(p) && (
+                                  <span style={{ color: "#888780" }}> · {p.riders!.length} rider{p.riders!.length > 1 ? "s" : ""}</span>
+                                )}
                               </div>
                             </div>
 
@@ -618,11 +573,11 @@ export function PolicyList() {
                             <TotalPremiumCell p={p} lapsed={lapsed} />
 
                             {/* Col 6 — Coverage status widget */}
-                            <CoverageWidget sumAssured={p.sumAssured as Record<string, number | undefined>} lapsed={lapsed} group={p.group} />
+                            <CoverageWidget sumAssured={p.sumAssured as Record<string, number | undefined>} lapsed={lapsed} />
                             <StatusPillInline status={p.status} />
 
                             {/* Chevron — now a menu trigger (Edit / Delete), not a row expander */}
-                            <div style={{ position: "relative", display: "flex", justifyContent: "center" }}>
+                            <div style={{ position: "relative", display: "flex", justifyContent: "center", alignSelf: "center" }}>
                               <button
                                 onClick={() => setOpenMenuId(menuOpen ? null : p.id)}
                                 aria-label="Row actions"

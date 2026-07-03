@@ -198,7 +198,7 @@ function KycReportPreview({ record, onBack }: { record: KycRecord; onBack: () =>
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
       <Sidebar />
-      <div style={{ flex: 1, background: "#F1EFE8", overflow: "auto" }}>
+      <div style={{ flex: 1, minWidth: 0, background: "#F1EFE8", overflow: "auto" }}>
         <Topbar crumb={`KYC · ${record.contactName}`}>
           <IconBtn icon="print" title="Print" onClick={() => window.print()} />
           <IconBtn icon="share" title="Share" />
@@ -291,7 +291,7 @@ function KycReportPreview({ record, onBack }: { record: KycRecord; onBack: () =>
 }
 
 // ─── Main component — the list ─────────────────────────────────────────────
-const GRID = "1fr 130px 130px 120px 150px 60px 70px 32px"
+const GRID = "minmax(180px,1.8fr) minmax(110px,1fr) minmax(110px,1fr) minmax(100px,0.9fr) minmax(140px,1.3fr) 60px 70px 32px"
 
 export function Kyc() {
   const router = useRouter()
@@ -317,7 +317,7 @@ export function Kyc() {
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
       <Sidebar />
-      <div style={{ flex: 1, background: "#F1EFE8", overflow: "auto" }}>
+      <div style={{ flex: 1, minWidth: 0, background: "#F1EFE8", overflow: "auto" }}>
         <Topbar crumb="KYC">
           <button
             onClick={() => setShowCreate(true)}
@@ -339,7 +339,7 @@ export function Kyc() {
               No KYC links generated yet.
             </div>
           ) : (
-            <div style={{ background: "#fff", border: "0.5px solid #D3D1C7", borderRadius: 10, overflow: "hidden" }}>
+            <div style={{ background: "#fff", border: "0.5px solid #D3D1C7", borderRadius: 10, overflowX: "auto", overflowY: "hidden" }}>
               <div style={{
                 display: "grid", gridTemplateColumns: GRID, gap: "0 12px",
                 padding: "8px 14px", borderBottom: "0.5px solid #E9E7E0",
